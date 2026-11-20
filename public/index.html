@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IT Sandbox Audit · Web 隔离浏览器实时网络审计沙箱</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <div class="brand-badge">IT Sandbox Audit</div>
+      <div>
+        <h1>Web 自助采集沙箱 &amp; 后台 CDP 实时网络审计</h1>
+        <p class="brand-sub">免终端插件 · 单实例隔离零并发噪声 · 丢弃 Body/Cookie/Query 仅审计关联域名与因果链</p>
+      </div>
+    </div>
+
+    <div class="topbar-status">
+      <div class="status-pill" id="sessionStatusPill" data-status="idle">
+        <span class="dot"></span>
+        <span id="sessionStatusText">未启动会话</span>
+      </div>
+      <div class="meta-chip" title="沙箱会话倒计时，到期自动销毁">
+        剩余时间 <strong id="ttlCountdown">--:--</strong>
+      </div>
+      <div class="meta-chip privacy-chip" title="服务端已禁用缓存并强制丢弃 Query 参数、Cookie、Authorization 与请求/响应体">
+        已禁缓存 · 零凭证留存
+      </div>
+      <button type="button" class="btn btn-secondary" id="btnNewSession">新建采集会话</button>
+      <button type="button" class="btn btn-ghost" id="btnClearAudit" disabled>清空审计记录</button>
+      <button type="button" class="btn btn-danger" id="btnBurnSession" disabled>结束采集并销毁实例</button>
+    </div>
+  </header>
+
+  <main class="workbench">
+    <!-- Left Pane: Isolated Remote Browser -->
+    <section class="pane pane-browser">
+      <div class="browser-toolbar">
+        <div class="nav-buttons">
+          <button type="button" class="icon-btn" id="btnBack" title="后退" disabled>&#8592;</button>
+          <button type="button" class="icon-btn" id="btnForward" title="前进" disabled>&#8594;</button>
+          <button type="button" class="icon-btn" id="btnReload" title="刷新（忽略缓存）" disabled>&#8635;</button>
+        </div>
+
+        <form class="url-form" id="urlForm">
+          <input
+            type="text"
+            id="urlInput"
+            class="url-input"
+            placeholder="输入目标网站 URL 或域名，例如 https://example.com 或 baidu.com"
+            autocomplete="off"
+          />
+          <button type="submit" class="btn btn-primary" id="btnNavigate">访问采集</button>
+        </form>
+
+        <div class="viewport-switch" role="group" aria-label="视口模式">
+          <button type="button" class="vp-btn active" id="btnVpDesktop" data-vp="desktop">PC 1280×800</button>
+          <button type="button" class="vp-btn" id="btnVpMobile" data-vp="mobile">移动H5 390×844</button>
+        </div>
+
+        <label class="ssrf-toggle" title="默认拦截 127.0.0.1 / 云元数据 / RFC1918 私网，防止沙箱变成内网跳板机">
+          <input type="checkbox" id="chkAllowIntranet" />
+          <span>允许内网(RFC1918)</span>
+        </label>
+      </div>
+
+      <div class="tab-strip" id="tabStrip">
+        <span class="tab-empty">等待启动独立沙箱实例...</span>
+      </div>
+
+      <div class="ime-bar">
+        <span class="ime-label">中文输入 / 安全粘贴透传：</span>
+        <input
+          type="password"
+          id="imeTextInput"
+          class="ime-input"
+          placeholder="在此输入中文或粘贴密码后点击发送（自动调用 CDP insertText，不记录任何输入内容）"
+          autocomplete="off"
+        />
+        <button type="button" class="btn btn-xs btn-ghost" id="btnToggleSecret">显示明文</button>
+        <button type="button" class="btn btn-xs btn-secondary" id="btnSendText" disabled>输入到当前焦点</button>
+        <button type="button" class="btn btn-xs btn-primary" id="btnSendTextEnter" disabled>输入并回车</button>
+      </div>
+
+      <div class="blocked-banner hidden" id="blockedBanner">
+        <span id="blockedBannerText"></span>
+        <button type="button" class="btn-close-banner" id="btnCloseBlocked">&times;</button>
+      </div>
+
+      <div class="canvas-stage" id="canvasStage">
+        <canvas id="remoteCanvas" width="1280" height="800" tabindex="0"></canvas>
+        <textarea id="canvasImeBridge" class="ime-bridge" aria-hidden="true"></textarea>
+
+        <!-- Welcome Overlay -->
+        <div class="stage-overlay" id="welcomeOverlay">
+          <div class="overlay-card">
+            <div class="overlay-kicker">ISOLATED BROWSER SANDBOX · CDP NETWORK AUDIT</div>
+            <h2>输入网址，即刻开始纯净无噪声的关联资源采集</h2>
+            <p class="overlay-desc">
+              后台将在本机拉起一个全新临时目录、禁用缓存的隔离浏览器实例，仅向您投射操作画面；
+              同时通过 CDP 协议在后台实时审计全部主站、脚本、API、跳转与 WebSocket 依赖，
+              自动剥离密码、Cookie 与 URL 参数。
+            </p>
+            <div class="quick-targets">
+              <span class="quick-label">快速体验示例站：</span>
+              <button type="button" class="quick-chip" data-url="https://github.com">GitHub</button>
+              <button type="button" class="quick-chip" data-url="https://www.baidu.com">百度搜索</button>
+              <button type="button" class="quick-chip" data-url="https://www.bing.com">Bing 搜索</button>
+              <button type="button" class="quick-chip" data-url="https://example.com">Example.com</button>
+            </div>
+            <div class="overlay-pillars">
+              <div class="pillar">
+                <strong>免端侧侵入</strong>
+                <span>不装浏览器扩展或客户端</span>
+              </div>
+              <div class="pillar">
+                <strong>CDP 因果链</strong>
+                <span>无 Referer 也能还原调用源</span>
+              </div>
+              <div class="pillar">
+                <strong>用完即焚</strong>
+                <span>结束即杀进程并删临时目录</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Burned Overlay -->
+        <div class="stage-overlay hidden" id="burnedOverlay">
+          <div class="overlay-card burned-card">
+            <div class="overlay-kicker burned-kicker">实例已物理销毁 · 用完即焚</div>
+            <h2>隔离浏览器进程已终止，临时配置目录已清除</h2>
+            <p class="overlay-desc" id="burnedDetailsText"></p>
+            <p class="overlay-tip">右侧后台审计到的域名清单、CDP 因果链与日志依然保留，您可继续查看、筛选或导出白名单审批单。</p>
+            <div class="burned-actions">
+              <button type="button" class="btn btn-primary" id="btnRestartFromBurn">发起新的采集会话</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-footer">
+        <span id="footerViewport">视口：1280 × 800 (PC)</span>
+        <span id="footerFps">画面推流：未连接</span>
+        <span id="footerIsolation">临时目录：--</span>
+      </div>
+    </section>
+
+    <!-- Right Pane: Real-time Backend Network Audit -->
+    <section class="pane pane-audit">
+      <div class="audit-header">
+        <div>
+          <h2>后台实时审计网络访问</h2>
+          <p class="audit-sub">数据直接来自后台 CDP <code>Network.*</code> 审计流（非前端 Mock）</p>
+        </div>
+        <span class="live-badge" id="auditLiveBadge">待命</span>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card kpi-blue">
+          <div class="kpi-label">推荐加白域名</div>
+          <div class="kpi-value" id="kpiRecommended">0</div>
+          <div class="kpi-hint">主站 + 核心 + 静态</div>
+        </div>
+        <div class="kpi-card kpi-navy">
+          <div class="kpi-label">强依赖核心域</div>
+          <div class="kpi-value" id="kpiCore">0</div>
+          <div class="kpi-hint">Document/XHR/JS/WS</div>
+        </div>
+        <div class="kpi-card kpi-amber">
+          <div class="kpi-label">疑似埋点/可选</div>
+          <div class="kpi-value" id="kpiAnalytics">0</div>
+          <div class="kpi-hint">默认建议不强制加白</div>
+        </div>
+        <div class="kpi-card kpi-violet">
+          <div class="kpi-label">后台审计请求</div>
+          <div class="kpi-value" id="kpiRequests">0</div>
+          <div class="kpi-hint" id="kpiCdpOnly">CDP独占因果: 0 域</div>
+        </div>
+      </div>
+
+      <div class="privacy-strip" id="privacyStrip">
+        <strong>隐私脱敏证明：</strong>
+        已剥离 Query 参数 <span id="statQuery">0</span> 次 ·
+        丢弃 Cookie/Auth 头 <span id="statAuth">0</span> 次 ·
+        丢弃请求体 <span id="statBody">0</span> 次
+      </div>
+
+      <div class="audit-tabs" role="tablist">
+        <button type="button" class="audit-tab active" data-tab="domains">关联域名清单 (<span id="tabCountDomains">0</span>)</button>
+        <button type="button" class="audit-tab" data-tab="edges">CDP 因果调用链 (<span id="tabCountEdges">0</span>)</button>
+        <button type="button" class="audit-tab" data-tab="events">实时审计日志流 (<span id="tabCountEvents">0</span>)</button>
+      </div>
+
+      <!-- Tab 1: Domain List -->
+      <div class="tab-panel active" id="panelDomains">
+        <div class="filter-toolbar">
+          <input type="text" id="domainSearch" class="search-input" placeholder="过滤域名、IP 或脱敏路径..." />
+          <div class="tier-pills" id="tierPills">
+            <button type="button" class="pill active" data-tier="non_noise">全部有效</button>
+            <button type="button" class="pill" data-tier="recommended">仅推荐</button>
+            <button type="button" class="pill" data-tier="core">主站/核心</button>
+            <button type="button" class="pill" data-tier="static_cdn">静态CDN</button>
+            <button type="button" class="pill" data-tier="analytics_optional">埋点/可选</button>
+            <button type="button" class="pill" data-tier="failed_blocked">失败/阻断</button>
+            <button type="button" class="pill" data-tier="all">含噪声</button>
+          </div>
+          <div class="select-helpers">
+            <button type="button" class="link-btn" id="btnSelectRecommended">选推荐</button>
+            <button type="button" class="link-btn" id="btnSelectNone">全不选</button>
+          </div>
+        </div>
+        <div class="scroll-list" id="domainListContainer">
+          <div class="empty-state">启动采集并访问网站后，后台 CDP 捕获并聚合的关联域名将实时出现在此处。</div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Causal Edges -->
+      <div class="tab-panel" id="panelEdges">
+        <div class="causal-explainer">
+          对比传统 HTTP <code>Referer</code>：即便目标站点设置了 <code>no-referrer</code> 或通过 JS 异步/WebSocket 发起跨站请求，后台 CDP <code>initiator</code> 依然能精准捕获“谁拉起了谁”。
+        </div>
+        <div class="scroll-list" id="edgeListContainer">
+          <div class="empty-state">暂无跨域名调用链记录。</div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Live Audit Event Stream -->
+      <div class="tab-panel" id="panelEvents">
+        <div class="events-toolbar">
+          <label class="inline-check">
+            <input type="checkbox" id="chkShowNoiseEvents" />
+            <span>显示浏览器自身后台噪声</span>
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" id="chkAutoScroll" checked />
+            <span>自动滚动到底部</span>
+          </label>
+        </div>
+        <div class="events-table-wrap" id="eventsTableWrap">
+          <table class="events-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>状态</th>
+                <th>方法/类型</th>
+                <th>SNI / 域名与脱敏路径</th>
+                <th>CDP 触发源</th>
+              </tr>
+            </thead>
+            <tbody id="eventsTbody">
+              <tr><td colspan="5" class="empty-cell">等待后台审计事件流...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="export-bar">
+        <div class="export-count">已勾选 <strong id="selectedCount">0</strong> 个域名</div>
+        <div class="export-actions">
+          <button type="button" class="btn btn-xs btn-secondary" id="btnCopyHosts" disabled>复制 SNI 列表</button>
+          <button type="button" class="btn btn-xs btn-primary" id="btnExportJson" disabled>导出 JSON 审批单</button>
+          <button type="button" class="btn btn-xs btn-ghost" id="btnExportCsv" disabled>导出 CSV</button>
+          <button type="button" class="btn btn-xs btn-ghost" id="btnExportTxt" disabled>导出 TXT</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

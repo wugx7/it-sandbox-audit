@@ -1,0 +1,14 @@
+{
+  "name": "it-sandbox-audit",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Web 隔离浏览器自助采集沙箱与后台 CDP 实时网络审计 Demo",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
